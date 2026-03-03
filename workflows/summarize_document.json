@@ -1,0 +1,25 @@
+{
+    "name": "summarize_document",
+    "description": "Resumidor IA: Selecciona un archivo y genera un resumen en Word.",
+    "steps": [
+        {
+            "action": "type_text",
+            "params": {
+                "text": "Iniciando proceso de resumen con IA..."
+            }
+        },
+        {
+            "action": "summarize_document",
+            "params": {
+                "file_path": "",
+                "output_format": "docx"
+            }
+        },
+        {
+            "action": "type_text",
+            "params": {
+                "text": "¡Resumen generado y guardado!"
+            }
+        }
+    ]
+}

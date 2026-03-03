@@ -1,0 +1,24 @@
+{
+    "name": "organizer_downloads",
+    "description": "Organizador: Ordena tu carpeta de Descargas por tipos de archivo.",
+    "steps": [
+        {
+            "action": "type_text",
+            "params": {
+                "text": "Analizando carpeta de descargas..."
+            }
+        },
+        {
+            "action": "organize_files",
+            "params": {
+                "directory": ""
+            }
+        },
+        {
+            "action": "type_text",
+            "params": {
+                "text": "Limpieza completada."
+            }
+        }
+    ]
+}

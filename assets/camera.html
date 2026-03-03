@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>Vista de cámara</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #000;
+        color: #fff;
+        font-family:
+          system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+      }
+      #container {
+        width: 100%;
+        height: 100%;
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #000;
+      }
+      video {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        background: #000;
+      }
+      #message {
+        position: absolute;
+        bottom: 8px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(0, 0, 0, 0.6);
+        padding: 4px 8px;
+        border-radius: 4px;
+        font-size: 12px;
+      }
+      #gesture {
+        position: absolute;
+        top: 8px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(0, 0, 0, 0.6);
+        padding: 4px 8px;
+        border-radius: 4px;
+        font-size: 12px;
+      }
+      canvas#overlay {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="container">
+      <video id="video" autoplay playsinline></video>
+      <canvas id="overlay"></canvas>
+      <div id="gesture">Gesto: Ninguno</div>
+      <div id="message">
+        Permite el acceso a la cámara cuando el sistema lo solicite.
+      </div>
+    </div>
+
+    <!-- Carga de MediaPipe Hands en modo global (no módulo) -->
+    <script
+      src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"
+      crossorigin="anonymous"
+    ></script>
+    <!-- Carga de jsQR para escaneo de códigos QR -->
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+
+    <script>
+      const video = document.getElementById("video");
+      const message = document.getElementById("message");
+      const gestureLabel = document.getElementById("gesture");
+      const overlay = document.getElementById("overlay");
+      const ctx = overlay.getContext("2d");
+
+      let stream = null;
+      let hands = null;
+      let lastSentGesture = "ninguno";
+      let lastSentTime = 0;
+      let lastCenter = null;
+      let lastMoveEventTime = 0;
+      const H_MOVE_THRESHOLD = 0.06;
+      const V_MOVE_THRESHOLD = 0.045;
+      const MOVE_COOLDOWN_MS = 800;
+      
+      // Variables para QR
+      let lastQrCheckTime = 0;
+      const QR_CHECK_INTERVAL = 200;
+      let currentQr = null;
+
+      async function startCamera() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          message.textContent = "La cámara no es compatible en este entorno.";
+          return;
+        }
+
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 640 }, height: { ideal: 480 } },
+            audio: false,
+          });
+          video.srcObject = stream;
+          message.textContent = "";
+        } catch (err) {
+          console.error("Error accediendo a la cámara:", err);
+          message.textContent =
+            "No se pudo acceder a la cámara. Revisa los permisos.";
+        }
+      }
+
+      async function sendGesture(gesture) {
+        const now = Date.now();
+        if (gesture === lastSentGesture && now - lastSentTime < 500) {
+          return;
+        }
+        lastSentGesture = gesture;
+        lastSentTime = now;
+        try {
+          await fetch("/gesture", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ gesture }),
+          });
+        } catch (err) {
+          console.error("Error enviando gesto:", err);
+        }
+      }
+      
+      async function sendQr(qrData) {
+        try {
+          await fetch("/qr", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ qr_data: qrData }),
+          });
+        } catch (err) {
+          console.error("Error enviando QR:", err);
+        }
+      }
+      
+      function scanQr() {
+        const now = Date.now();
+        if (now - lastQrCheckTime < QR_CHECK_INTERVAL) return;
+        lastQrCheckTime = now;
+
+        if (video.readyState === video.HAVE_ENOUGH_DATA) {
+            if (!window.qrCanvas) {
+                window.qrCanvas = document.createElement("canvas");
+                window.qrCtx = window.qrCanvas.getContext("2d");
+            }
+            if (window.qrCanvas.width !== video.videoWidth) {
+                window.qrCanvas.width = video.videoWidth;
+                window.qrCanvas.height = video.videoHeight;
+            }
+            window.qrCtx.drawImage(video, 0, 0, window.qrCanvas.width, window.qrCanvas.height);
+            const imageData = window.qrCtx.getImageData(0, 0, window.qrCanvas.width, window.qrCanvas.height);
+            
+            // jsQR puede no estar cargado si falla el CDN
+            if (typeof jsQR !== 'undefined') {
+                const code = jsQR(imageData.data, imageData.width, imageData.height, {
+                    inversionAttempts: "dontInvert",
+                });
+                
+                if (code) {
+                    currentQr = code;
+                    sendQr(code.data);
+                } else {
+                    currentQr = null;
+                }
+            }
+        }
+      }
+
+      function dedoIndiceExtendido(lm) {
+        const indexTip = lm[8];
+        const indexPip = lm[6];
+        return indexTip.y < indexPip.y;
+      }
+
+      function detectarMovimientoIndice(lm) {
+        if (!dedoIndiceExtendido(lm)) {
+          lastCenter = null;
+          return null;
+        }
+        const indexTip = lm[8];
+        const cx = indexTip.x;
+        const cy = indexTip.y;
+
+        if (!lastCenter) {
+          lastCenter = { x: cx, y: cy };
+          return null;
+        }
+
+        const dx = cx - lastCenter.x;
+        const dy = cy - lastCenter.y;
+        const absDx = Math.abs(dx);
+        const absDy = Math.abs(dy);
+
+        const now = Date.now();
+        if (now - lastMoveEventTime < MOVE_COOLDOWN_MS) {
+          lastCenter = { x: cx, y: cy };
+          return null;
+        }
+
+        let gestureMove = null;
+        if (absDx > absDy && absDx > H_MOVE_THRESHOLD) {
+          gestureMove = dx > 0 ? "dedos_derecha" : "dedos_izquierda";
+        } else if (absDy >= absDx && absDy > V_MOVE_THRESHOLD) {
+          gestureMove = dy > 0 ? "dedos_abajo" : "dedos_arriba";
+        }
+
+        lastCenter = { x: cx, y: cy };
+        if (gestureMove) {
+          lastMoveEventTime = now;
+        }
+        return gestureMove;
+      }
+
+      function onResults(results) {
+        // Ajustar tamaño del canvas al tamaño real del vídeo
+        if (video.videoWidth && video.videoHeight) {
+          if (
+            overlay.width !== video.videoWidth ||
+            overlay.height !== video.videoHeight
+          ) {
+            overlay.width = video.videoWidth;
+            overlay.height = video.videoHeight;
+          }
+        }
+        // Limpiar overlay
+        ctx.clearRect(0, 0, overlay.width, overlay.height);
+        
+        // DIBUJAR QR si existe
+        if (currentQr) {
+           const loc = currentQr.location;
+           
+           ctx.strokeStyle = "#FF3B58";
+           ctx.lineWidth = 4;
+           ctx.beginPath();
+           ctx.moveTo(loc.topLeftCorner.x, loc.topLeftCorner.y);
+           ctx.lineTo(loc.topRightCorner.x, loc.topRightCorner.y);
+           ctx.lineTo(loc.bottomRightCorner.x, loc.bottomRightCorner.y);
+           ctx.lineTo(loc.bottomLeftCorner.x, loc.bottomLeftCorner.y);
+           ctx.lineTo(loc.topLeftCorner.x, loc.topLeftCorner.y);
+           ctx.stroke();
+           
+           ctx.font = "bold 16px sans-serif";
+           ctx.fillStyle = "#FF3B58";
+           ctx.fillText(currentQr.data, loc.bottomLeftCorner.x, loc.bottomLeftCorner.y + 20);
+        }
+
+        if (
+          !results.multiHandLandmarks ||
+          results.multiHandLandmarks.length === 0
+        ) {
+          if (currentQr) {
+              message.textContent = "QR detectado: " + currentQr.data;
+          } else {
+              message.textContent = "Muestra tu mano o un código QR.";
+          }
+          lastCenter = null;
+          gestureLabel.textContent = "Gesto: Ninguno";
+          return;
+        }
+        message.textContent = "";
+        const lm = results.multiHandLandmarks[0];
+
+        // Dibujar landmarks principales (índice y medio) y caja de mano
+        try {
+          // Caja de mano (min/max de todos los puntos)
+          let minX = 1,
+            minY = 1,
+            maxX = 0,
+            maxY = 0;
+          for (const p of lm) {
+            if (p.x < minX) minX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y > maxY) maxY = p.y;
+          }
+          const bx = minX * overlay.width;
+          const by = minY * overlay.height;
+          const bw = (maxX - minX) * overlay.width;
+          const bh = (maxY - minY) * overlay.height;
+          ctx.strokeStyle = "rgba(0, 200, 255, 0.8)";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(bx, by, bw, bh);
+
+          // Índice: punta y articulación
+          const idx = lm[8],
+            idp = lm[6];
+          const pts = [idx, idp];
+          let min2X = 1,
+            min2Y = 1,
+            max2X = 0,
+            max2Y = 0;
+          for (const p of pts) {
+            if (p.x < min2X) min2X = p.x;
+            if (p.y < min2Y) min2Y = p.y;
+            if (p.x > max2X) max2X = p.x;
+            if (p.y > max2Y) max2Y = p.y;
+          }
+          const bbx = min2X * overlay.width;
+          const bby = min2Y * overlay.height;
+          const bbw = (max2X - min2X) * overlay.width;
+          const bbh = (max2Y - min2Y) * overlay.height;
+          ctx.strokeStyle = "rgba(255, 170, 0, 0.9)";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(bbx, bby, bbw, bbh);
+
+          // Puntos destacados
+          ctx.fillStyle = "rgba(255, 50, 50, 0.9)";
+          for (const p of [idx]) {
+            const px = p.x * overlay.width;
+            const py = p.y * overlay.height;
+            ctx.beginPath();
+            ctx.arc(px, py, 6, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } catch (e) {
+          console.warn("Error dibujando overlay:", e);
+        }
+
+        const movimiento = detectarMovimientoIndice(lm);
+        if (movimiento) {
+          gestureLabel.textContent = "Gesto: " + movimiento;
+          sendGesture(movimiento);
+        }
+      }
+
+      function initHands() {
+        if (typeof Hands === "undefined") {
+          console.warn(
+            "MediaPipe Hands no está disponible; solo se mostrará vídeo.",
+          );
+          return;
+        }
+        try {
+          hands = new Hands({
+            locateFile: (file) =>
+              `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+          });
+          hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.5,
+          });
+          hands.onResults(onResults);
+        } catch (e) {
+          console.error("Error inicializando MediaPipe Hands:", e);
+          hands = null;
+        }
+      }
+
+      async function processLoop() {
+        // Escanear QR
+        scanQr();
+        
+        if (hands && video.readyState >= 2) {
+          try {
+            await hands.send({ image: video });
+          } catch (e) {
+            console.error("Error procesando frame con Hands:", e);
+          }
+        }
+        requestAnimationFrame(processLoop);
+      }
+
+      window.addEventListener("load", () => {
+        startCamera();
+        initHands();
+        requestAnimationFrame(processLoop);
+      });
+    </script>
+  </body>
+</html>

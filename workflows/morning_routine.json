@@ -1,0 +1,34 @@
+{
+    "name": "morning_routine",
+    "description": "Rutina matutina: Abre herramientas de trabajo (Gmail, Calendar, LinkedIn).",
+    "steps": [
+        {
+            "action": "type_text",
+            "params": {
+                "text": "Iniciando rutina de trabajo..."
+            }
+        },
+        {
+            "action": "open_browser",
+            "params": {
+                "urls": [
+                    "https://mail.google.com",
+                    "https://calendar.google.com",
+                    "https://www.linkedin.com"
+                ]
+            }
+        },
+        {
+            "action": "wait",
+            "params": {
+                "seconds": 2
+            }
+        },
+        {
+            "action": "type_text",
+            "params": {
+                "text": "¡Listo! A trabajar."
+            }
+        }
+    ]
+}

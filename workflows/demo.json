@@ -1,0 +1,24 @@
+{
+    "name": "demo_notepad",
+    "description": "Abre notepad, espera y escribe un saludo.",
+    "steps": [
+        {
+            "action": "run_command",
+            "params": {
+                "command": "notepad"
+            }
+        },
+        {
+            "action": "wait",
+            "params": {
+                "seconds": 2
+            }
+        },
+        {
+            "action": "type_text",
+            "params": {
+                "text": "Hola! Esto es una prueba de Automata Workflow.\nFecha: {date}"
+            }
+        }
+    ]
+}
